@@ -1,5 +1,6 @@
 # important!:
 # run this command every time you pull changes to sync the sql server schemas:
+# npx drizzle-kit generate
 # npx drizzle-kit migrate
 
 # issues you may have in sql server SSMS:

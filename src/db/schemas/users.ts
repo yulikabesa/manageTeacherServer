@@ -23,6 +23,8 @@ export const users = mssqlTable(
     rank: nvarchar("rank", { length: 50 }).notNull(),
     service_type: varchar("service_type", { length: 20 }).notNull(),
     is_active: bit("is_active").notNull(),
+    reset_code_hash: varchar("reset_code_hash", { length: 64 }),
+    reset_code_expires: datetime2("reset_code_expires", { precision: 0 }),
     created_at_utc: datetime2("created_at_utc", { precision: 0 }).notNull(),
     updated_at_utc: datetime2("updated_at_utc", { precision: 0 }).notNull(),
   },

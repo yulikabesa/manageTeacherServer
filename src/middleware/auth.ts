@@ -49,7 +49,8 @@ export const auth = async (req: Request, res: Response, next: NextFunction) => {
       return;
     }
 
-    const { password_hash, ...safeUser } = user;
+    const { password_hash, reset_code_hash, reset_code_expires, ...safeUser } =
+      user;
     req.user = safeUser;
     req.token = token;
 

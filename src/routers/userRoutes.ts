@@ -18,6 +18,19 @@ router.post("/login", UserController.loginUser);
 
 router.post("/logout", auth, UserController.logoutUser);
 
+// POST forgot user password
+// Sends the 6-digit code via email
+
+router.post("/forgotPassword", UserController.requestResetCode);
+
+// POST verify the code for user forgot password
+
+router.post("/verifyResetCode", UserController.verifyCode);
+
+// POST check the code again and save the new password
+
+router.post("/resetPassword", UserController.resetPassword);
+
 // Get user
 
 router.get("/me", auth, UserController.getUser);
@@ -32,10 +45,6 @@ router.get("/search", auth, UserController.searchUsers);
 // GET user by ID
 
 router.get("/:userId", auth, UserController.getUserById);
-
-// UPDATE user password
-
-router.patch("/password", auth, UserController.updateUserPassword);
 
 // UPDATE user details by id
 // עצמי לשדות מוגבלים / מפקד
