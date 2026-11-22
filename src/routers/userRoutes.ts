@@ -53,7 +53,7 @@ router.patch("/:userId", auth, UserController.updateUser);
 
 // making user a commander
 // PUT
-// must be System Admin
+// must be System Admin to use
 
 router.put("/:userId/roles", auth, UserController.createCommander);
 

@@ -200,16 +200,19 @@ export class UserController {
 
   // GET user by user id
   static async getUserById(req: Request, res: Response): Promise<void> {
-    const id = Number(req.params.userId);
+    const userId = Number(req.params.userId);
     // Validate that it is a real number
-    if (!id || Number.isNaN(id)) {
+    if (!userId || Number.isNaN(userId)) {
       res
         .status(StatusCodes.BAD_REQUEST)
         .json({ success: false, error: "Invalid or missing user ID" });
       return;
     }
     try {
-      const [user] = await db.select().from(users).where(eq(users.user_id, id));
+      const [user] = await db
+        .select()
+        .from(users)
+        .where(eq(users.user_id, userId));
       if (!user) {
         res.status(StatusCodes.NOT_FOUND).json({
           success: false,
@@ -344,7 +347,7 @@ export class UserController {
     }
 
     try {
-      // Recheck the code one last time 
+      // Recheck the code one last time
       const user = await UserService.findUserWithValidResetCode(email, code);
 
       if (!user) {
@@ -381,7 +384,69 @@ export class UserController {
 
   // UPDATE user's details
   // TODO
-  static async updateUser(req: Request, res: Response): Promise<void> {}
+  static async updateUser(req: Request, res: Response): Promise<void> {
+    const userId = Number(req.params.userId);
+    if (!userId || Number.isNaN(userId)) {
+      res
+        .status(StatusCodes.BAD_REQUEST)
+        .json({ success: false, error: "Invalid or missing user ID" });
+      return;
+    }
+
+    const {
+      username,
+      full_name,
+      personal_number,
+      email,
+      phone,
+      position_title,
+      rank,
+      service_type,
+      is_active,
+    } = req.body as {
+      username?: string;
+      full_name?: string;
+      personal_number?: string;
+      email?: string;
+      phone?: string;
+      position_title?: string;
+      rank?: string;
+      service_type?: string;
+      is_active?: boolean;
+    };
+
+    try {
+      const [updatedUser] = await db
+        .update(users)
+        .set({
+          username,
+          full_name,
+          personal_number,
+          email,
+          phone,
+          position_title,
+          rank,
+          service_type,
+          is_active,
+          updated_at_utc: new Date(),
+        })
+        .where(eq(users.user_id, userId))
+        .output();
+
+      if (!updatedUser) {
+        res
+          .status(StatusCodes.BAD_REQUEST)
+          .json({ success: false, error: "User not found" });
+        return;
+      }
+      res.json(updatedUser);
+    } catch (error) {
+      res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
+        success: false,
+        message: "Failed to update user",
+      });
+    }
+  }
 
   // PUT make a user a commander
   // TODO
