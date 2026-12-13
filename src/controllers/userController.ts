@@ -5,6 +5,7 @@ import { users } from "../db/schemas/users";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { eq, like, or } from "drizzle-orm";
+import { userRoles } from "../db/schemas/userRoles";
 import { UserService } from "../services/userService";
 import nodemailer from "nodemailer";
 import crypto from "node:crypto";
@@ -448,7 +449,91 @@ export class UserController {
     }
   }
 
-  // PUT make a user a commander
-  // TODO
-  static async createCommander(req: Request, res: Response): Promise<void> {}
+  // PUT make a user a commander (System Admin only)
+  static async createCommander(req: Request, res: Response): Promise<void> {
+    const userId = Number(req.params.userId);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      res
+        .status(StatusCodes.BAD_REQUEST)
+        .json({ success: false, message: "Invalid or missing user ID" });
+      return;
+    }
+
+    const adminId = req.user!.user_id;
+
+    try {
+      const [targetUser] = await db
+        .select({ user_id: users.user_id, is_active: users.is_active })
+        .top(1)
+        .from(users)
+        .where(eq(users.user_id, userId));
+
+      if (!targetUser) {
+        res
+          .status(StatusCodes.NOT_FOUND)
+          .json({ success: false, message: "User not found" });
+        return;
+      }
+
+      if (!targetUser.is_active) {
+        res.status(StatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: "Cannot make an inactive user a commander",
+        });
+        return;
+      }
+
+      const [currentRole] = await db
+        .select({ roleCode: userRoles.roleCode })
+        .top(1)
+        .from(userRoles)
+        .where(eq(userRoles.user_id, userId));
+
+      if (currentRole?.roleCode === "COMMANDER") {
+        res.status(StatusCodes.CONFLICT).json({
+          success: false,
+          message: "User is already a commander",
+        });
+        return;
+      }
+
+      // Don't let this route demote a system admin
+      if (currentRole?.roleCode === "SYSTEM_ADMIN") {
+        res.status(StatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: "Cannot change the role of a system admin",
+        });
+        return;
+      }
+
+      if (currentRole) {
+        await db
+          .update(userRoles)
+          .set({
+            roleCode: "COMMANDER",
+            assignedBy: adminId,
+            assignedAtUtc: new Date(),
+          })
+          .where(eq(userRoles.user_id, userId));
+      } else {
+        // Shouldn't happen (every user starts as STAFF), but handle it anyway
+        await db.insert(userRoles).values({
+          user_id: userId,
+          roleCode: "COMMANDER",
+          assignedBy: adminId,
+        });
+      }
+
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: "User is now a commander",
+      });
+    } catch (error) {
+      console.error("create Commander failed:", error);
+      res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
+        success: false,
+        message: "Failed to make user a commander",
+      });
+    }
+  }
 }

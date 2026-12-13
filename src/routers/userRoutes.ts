@@ -1,5 +1,6 @@
 import express from "express";
 import { auth } from "../middleware/auth.ts";
+import { requireRole } from "../middleware/requireRole.ts";
 import { UserController } from "../controllers/userController";
 const router = express.Router();
 
@@ -55,6 +56,11 @@ router.patch("/:userId", auth, UserController.updateUser);
 // PUT
 // must be System Admin to use
 
-router.put("/:userId/roles", auth, UserController.createCommander);
+router.put(
+  "/:userId/roles",
+  auth,
+  requireRole("SYSTEM_ADMIN"),
+  UserController.createCommander,
+);
 
 export default router;
