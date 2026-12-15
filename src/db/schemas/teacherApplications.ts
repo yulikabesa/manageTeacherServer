@@ -17,8 +17,8 @@ export const teacherApplications = mssqlTable(
       .identity(),
     user_id: bigint("user_id", { mode: "number" })
       .notNull()
-      .unique()
       .references(() => users.user_id),
+      // not unique so user can reapply after rejection
     status: varchar("status", { length: 20 }).notNull().default("PENDING"),
     requested_at_utc: datetime2("requested_at_utc", { precision: 0 })
       .notNull()

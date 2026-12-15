@@ -1,6 +1,7 @@
 import express from "express";
 import "dotenv/config";
 import userRouter from "./routers/userRoutes.ts";
+import teacherRouter from "./routers/teacherRoutes.ts";
 import cors from "cors";
 import http from "http";
 import cookieParser from 'cookie-parser';
@@ -21,6 +22,7 @@ app.use(cookieParser());
 
 // API Routes
 app.use("/api/user", userRouter);
+app.use("/api/teacher", teacherRouter);
 
 const port = process.env.PORT || 3000;
 const server = http.createServer(app);
