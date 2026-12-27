@@ -5,7 +5,26 @@ import { users } from "../db/schemas/users";
 import { userRoles } from "../db/schemas/userRoles";
 import { teacherApplications } from "../db/schemas/teacherApplications";
 import crypto from "node:crypto";
-import { eq } from "drizzle-orm";
+import jwt from "jsonwebtoken";
+import { eq, like, or } from "drizzle-orm";
+
+const TOKEN_EXPIRES_IN = "1d";
+const GET_LIMIT = 20;
+const RESET_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+type RoleCode = "STAFF" | "TEACHER" | "COMMANDER" | "SYSTEM_ADMIN";
+
+type UpdateUserInput = {
+  username?: string;
+  full_name?: string;
+  personal_number?: string;
+  email?: string;
+  phone?: string;
+  position_title?: string;
+  rank?: string;
+  service_type?: string;
+  is_active?: boolean;
+};
 
 type CreateUserInput = {
   username: string;
@@ -50,7 +69,173 @@ export class UserService {
     });
   }
 
-  static async getUser(reqBody: CreateUserInput) {}
+  // Returns the user if the username exists and the password matches, otherwise null.
+  // Same result for unknown username and wrong password.
+  static async checkCredentials(username: string, password: string) {
+    const [user] = await db
+      .select()
+      .top(1)
+      .from(users)
+      .where(eq(users.username, username.trim()));
+
+    const passwordMatches = await bcrypt.compare(
+      password,
+      user?.password_hash ?? "",
+    );
+
+    if (!user || !passwordMatches) return null;
+    return user;
+  }
+
+  static createToken(user: { user_id: number; username: string }) {
+    return jwt.sign(
+      { userId: user.user_id, username: user.username },
+      process.env.JWT_SECRET!,
+      { expiresIn: TOKEN_EXPIRES_IN },
+    );
+  }
+
+  static async searchUsers(query: string) {
+    const searchPattern = `%${query}%`;
+
+    return db
+      .select({
+        id: users.user_id,
+        username: users.username,
+        email: users.email,
+      })
+      .from(users)
+      .where(
+        or(
+          like(users.username, searchPattern),
+          like(users.email, searchPattern),
+        ),
+      )
+      .orderBy(users.username)
+      .offset(0)
+      .fetch(GET_LIMIT);
+      // TODO: decide if there is a need for the limit
+  }
+
+  static async getUserById(userId: number) {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.user_id, userId));
+    return user;
+  }
+
+  static async findUserByEmail(email: string) {
+    const [user] = await db
+      .select({ user_id: users.user_id, email: users.email })
+      .top(1)
+      .from(users)
+      .where(eq(users.email, email.trim()));
+    return user;
+  }
+
+  // Creates a new 6-digit reset code, saves its hash and returns the code
+  static async createResetCode(userId: number) {
+    // Random 6-digit code; padStart keeps codes like "004213" at 6 digits
+    const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+
+    // Store only the hash - a new request overwrites any older code
+    await db
+      .update(users)
+      .set({
+        reset_code_hash: UserService.hashResetCode(code),
+        reset_code_expires: new Date(Date.now() + RESET_CODE_TTL_MS),
+      })
+      .where(eq(users.user_id, userId));
+
+    return code;
+  }
+
+  // Saves the new password and clears the code so it can't be used again
+  static async resetPassword(userId: number, newPassword: string) {
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    await db
+      .update(users)
+      .set({
+        password_hash: passwordHash,
+        reset_code_hash: null,
+        reset_code_expires: null,
+        updated_at_utc: new Date(),
+      })
+      .where(eq(users.user_id, userId));
+  }
+
+  static async updateUser(userId: number, fields: UpdateUserInput) {
+    const {
+      username,
+      full_name,
+      personal_number,
+      email,
+      phone,
+      position_title,
+      rank,
+      service_type,
+      is_active,
+    } = fields;
+
+    const [updatedUser] = await db
+      .update(users)
+      .set({
+        username,
+        full_name,
+        personal_number,
+        email,
+        phone,
+        position_title,
+        rank,
+        service_type,
+        is_active,
+        updated_at_utc: new Date(),
+      })
+      .where(eq(users.user_id, userId))
+      .output();
+    return updatedUser;
+  }
+
+  static async getUserActiveStatus(userId: number) {
+    const [targetUser] = await db
+      .select({ user_id: users.user_id, is_active: users.is_active })
+      .top(1)
+      .from(users)
+      .where(eq(users.user_id, userId));
+    return targetUser;
+  }
+
+  static async getUserRole(userId: number) {
+    const [currentRole] = await db
+      .select({ roleCode: userRoles.roleCode })
+      .top(1)
+      .from(userRoles)
+      .where(eq(userRoles.user_id, userId));
+    return currentRole;
+  }
+
+  // Replaces the user's existing role
+  static async changeRole(userId: number, roleCode: RoleCode, assignedBy: number) {
+    await db
+      .update(userRoles)
+      .set({
+        roleCode,
+        assignedBy,
+        assignedAtUtc: new Date(),
+      })
+      .where(eq(userRoles.user_id, userId));
+  }
+
+  // For a user that has no role row yet
+  static async addRole(userId: number, roleCode: RoleCode, assignedBy: number) {
+    await db.insert(userRoles).values({
+      user_id: userId,
+      roleCode,
+      assignedBy,
+    });
+  }
 
   static hashResetCode = (code: string) =>
     crypto.createHash("sha256").update(code).digest("hex");

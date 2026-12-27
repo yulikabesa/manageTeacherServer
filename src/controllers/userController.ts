@@ -1,19 +1,9 @@
 import type { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
-import { db } from "../db/db";
-import { users } from "../db/schemas/users";
-import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import { eq, like, or } from "drizzle-orm";
-import { userRoles } from "../db/schemas/userRoles";
 import { UserService } from "../services/userService";
-import nodemailer from "nodemailer";
-import crypto from "node:crypto";
+import { EmailService } from "../services/emailService";
 
-const TOKEN_EXPIRES_IN = "1d";
 const TOKEN_COOKIE_NAME = "token";
-const GET_LIMIT = 20;
-const RESET_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MIN_PASSWORD_LENGTH = 7;
 
 const tokenCookieOptions = {
@@ -84,19 +74,10 @@ export class UserController {
         return;
       }
 
-      const [user] = await db
-        .select()
-        .top(1)
-        .from(users)
-        .where(eq(users.username, username.trim()));
-
-      const passwordMatches = await bcrypt.compare(
-        password,
-        user?.password_hash ?? "",
-      );
+      const user = await UserService.checkCredentials(username, password);
 
       // Same response for unknown username and wrong password
-      if (!user || !passwordMatches) {
+      if (!user) {
         res.status(StatusCodes.UNAUTHORIZED).json({
           success: false,
           message: "Invalid username or password.",
@@ -112,11 +93,7 @@ export class UserController {
         return;
       }
 
-      const token = jwt.sign(
-        { userId: user.user_id, username: user.username },
-        process.env.JWT_SECRET!,
-        { expiresIn: TOKEN_EXPIRES_IN },
-      );
+      const token = UserService.createToken(user);
 
       // safe user is the user without the password
       const { password_hash, ...safeUser } = user;
@@ -169,24 +146,7 @@ export class UserController {
         return;
       }
 
-      const searchPattern = `%${query}%`;
-
-      const matchedUsers = await db
-        .select({
-          id: users.user_id,
-          username: users.username,
-          email: users.email,
-        })
-        .from(users)
-        .where(
-          or(
-            like(users.username, searchPattern),
-            like(users.email, searchPattern),
-          ),
-        )
-        .orderBy(users.username)
-        .offset(0)
-        .fetch(GET_LIMIT);
+      const matchedUsers = await UserService.searchUsers(query);
 
       res.json({ success: true, users: matchedUsers });
     } catch (error) {
@@ -210,10 +170,7 @@ export class UserController {
       return;
     }
     try {
-      const [user] = await db
-        .select()
-        .from(users)
-        .where(eq(users.user_id, userId));
+      const user = await UserService.getUserById(userId);
       if (!user) {
         res.status(StatusCodes.NOT_FOUND).json({
           success: false,
@@ -254,48 +211,16 @@ export class UserController {
     };
 
     try {
-      const [user] = await db
-        .select({ user_id: users.user_id, email: users.email })
-        .top(1)
-        .from(users)
-        .where(eq(users.email, email.trim()));
+      const user = await UserService.findUserByEmail(email);
 
       if (!user) {
         res.status(StatusCodes.OK).json(genericResponse);
         return;
       }
 
-      // Random 6-digit code; padStart keeps codes like "004213" at 6 digits
-      const code = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+      const code = await UserService.createResetCode(user.user_id);
 
-      // Store only the hash - a new request overwrites any older code
-      await db
-        .update(users)
-        .set({
-          reset_code_hash: UserService.hashResetCode(code),
-          reset_code_expires: new Date(Date.now() + RESET_CODE_TTL_MS),
-        })
-        .where(eq(users.user_id, user.user_id));
-
-      const transporter = nodemailer.createTransport({
-        service: "gmail",
-        auth: {
-          user: process.env.EMAIL_USER,
-          pass: process.env.EMAIL_PASS,
-        },
-      });
-
-      const mailOptions = {
-        to: user.email,
-        from: process.env.EMAIL_USER,
-        subject: "בקשה לאתחול סיסמה",
-        text: `הודעה זו נשלחה מכיוון שאת/ה או מישהו אחר ביקשו לאתחל את הסיסמה של חשבונך לאתר ניהול מורים.\n\n
-            הקוד שלך הוא:\n\n
-            ${code}\n\n
-            במידה ולא ביקשתם לשנות סיסמה, אנא התעלמו מהודעה זו`,
-      };
-
-      await transporter.sendMail(mailOptions);
+      await EmailService.sendResetCode(user.email, code);
       res.status(StatusCodes.OK).json(genericResponse);
     } catch (error) {
       console.error("Request reset code failed:", error);
@@ -358,18 +283,8 @@ export class UserController {
         return;
       }
 
-      const passwordHash = await bcrypt.hash(newPassword, 12);
-
       // Save the new password and clear the code so it can't be used again
-      await db
-        .update(users)
-        .set({
-          password_hash: passwordHash,
-          reset_code_hash: null,
-          reset_code_expires: null,
-          updated_at_utc: new Date(),
-        })
-        .where(eq(users.user_id, user.user_id));
+      await UserService.resetPassword(user.user_id, newPassword);
 
       res
         .status(StatusCodes.OK)
@@ -394,45 +309,8 @@ export class UserController {
       return;
     }
 
-    const {
-      username,
-      full_name,
-      personal_number,
-      email,
-      phone,
-      position_title,
-      rank,
-      service_type,
-      is_active,
-    } = req.body as {
-      username?: string;
-      full_name?: string;
-      personal_number?: string;
-      email?: string;
-      phone?: string;
-      position_title?: string;
-      rank?: string;
-      service_type?: string;
-      is_active?: boolean;
-    };
-
     try {
-      const [updatedUser] = await db
-        .update(users)
-        .set({
-          username,
-          full_name,
-          personal_number,
-          email,
-          phone,
-          position_title,
-          rank,
-          service_type,
-          is_active,
-          updated_at_utc: new Date(),
-        })
-        .where(eq(users.user_id, userId))
-        .output();
+      const updatedUser = await UserService.updateUser(userId, req.body);
 
       if (!updatedUser) {
         res
@@ -462,11 +340,7 @@ export class UserController {
     const adminId = req.user!.user_id;
 
     try {
-      const [targetUser] = await db
-        .select({ user_id: users.user_id, is_active: users.is_active })
-        .top(1)
-        .from(users)
-        .where(eq(users.user_id, userId));
+      const targetUser = await UserService.getUserActiveStatus(userId);
 
       if (!targetUser) {
         res
@@ -483,11 +357,7 @@ export class UserController {
         return;
       }
 
-      const [currentRole] = await db
-        .select({ roleCode: userRoles.roleCode })
-        .top(1)
-        .from(userRoles)
-        .where(eq(userRoles.user_id, userId));
+      const currentRole = await UserService.getUserRole(userId);
 
       if (currentRole?.roleCode === "COMMANDER") {
         res.status(StatusCodes.CONFLICT).json({
@@ -507,21 +377,10 @@ export class UserController {
       }
 
       if (currentRole) {
-        await db
-          .update(userRoles)
-          .set({
-            roleCode: "COMMANDER",
-            assignedBy: adminId,
-            assignedAtUtc: new Date(),
-          })
-          .where(eq(userRoles.user_id, userId));
+        await UserService.changeRole(userId, "COMMANDER", adminId);
       } else {
         // Shouldn't happen (every user starts as STAFF), but handle it anyway
-        await db.insert(userRoles).values({
-          user_id: userId,
-          roleCode: "COMMANDER",
-          assignedBy: adminId,
-        });
+        await UserService.addRole(userId, "COMMANDER", adminId);
       }
 
       res.status(StatusCodes.OK).json({

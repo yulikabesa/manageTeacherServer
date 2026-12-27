@@ -1,13 +1,9 @@
 import type { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
-import { db } from "../db/db";
-import { users } from "../db/schemas/users";
-import { eq, and, ne, desc, getTableColumns, sql } from "drizzle-orm";
-import { teacherApplications } from "../db/schemas/teacherApplications";
-import { teacherProfiles } from "../db/schemas/teacherProfiles";
-import { userRoles } from "../db/schemas/userRoles";
-
-type ReviewStatus = "APPROVED" | "REJECTED";
+import {
+  TeacherService,
+  type ReviewStatus,
+} from "../services/teacherService";
 
 export class TeacherController {
   // POST create new teacher application
@@ -19,16 +15,8 @@ export class TeacherController {
 
     try {
       // Check for an existing application that isn't rejected
-      const [existingApplication] = await db
-        .select({ status: teacherApplications.status })
-        .top(1)
-        .from(teacherApplications)
-        .where(
-          and(
-            eq(teacherApplications.user_id, userId),
-            ne(teacherApplications.status, "REJECTED"),
-          ),
-        );
+      const existingApplication =
+        await TeacherService.findActiveApplication(userId);
 
       if (existingApplication) {
         res.status(StatusCodes.CONFLICT).json({
@@ -41,10 +29,7 @@ export class TeacherController {
         return;
       }
 
-      const [application] = await db
-        .insert(teacherApplications)
-        .output()
-        .values({ user_id: userId });
+      const application = await TeacherService.createApplication(userId);
 
       res.status(StatusCodes.CREATED).json({
         success: true,
@@ -63,20 +48,7 @@ export class TeacherController {
   // GET pending teacher applications
   static async getApplications(req: Request, res: Response): Promise<void> {
     try {
-      const applications = await db
-        .select({
-          ...getTableColumns(teacherApplications),
-          user: {
-            // TODO: decide what user columns does the frontend need
-            user_id: users.user_id,
-            username: users.username,
-            full_name: users.full_name,
-            email: users.email,
-          },
-        })
-        .from(teacherApplications)
-        .leftJoin(users, eq(teacherApplications.user_id, users.user_id))
-        .orderBy(desc(teacherApplications.requested_at_utc));
+      const applications = await TeacherService.getApplications();
       res.status(StatusCodes.OK).json({
         success: true,
         applications,
@@ -117,15 +89,8 @@ export class TeacherController {
         return;
       }
       // Update only pending applications
-      const [application] = await db
-        .select()
-        .from(teacherApplications)
-        .where(
-          and(
-            eq(teacherApplications.application_id, applicationId),
-            eq(teacherApplications.status, "PENDING"),
-          ),
-        );
+      const application =
+        await TeacherService.findPendingApplication(applicationId);
 
       if (!application) {
         res.status(StatusCodes.NOT_FOUND).json({
@@ -135,46 +100,12 @@ export class TeacherController {
         return;
       }
 
-      await db.transaction(async (tx) => {
-        await tx
-          .update(teacherApplications)
-          .set({
-            status,
-            reviewed_by: adminId,
-            reviewed_at_utc: sql`SYSUTCDATETIME()`,
-            review_notes: review_notes ?? null,
-          })
-          .where(
-            and(
-              eq(teacherApplications.application_id, applicationId),
-              eq(teacherApplications.status, "PENDING"),
-            ),
-          );
-
-        // If approved, create the teacher profile
-        if (status === "APPROVED") {
-          await tx.insert(teacherProfiles).values({
-            teacher_id: application.user_id,
-            approved_by: adminId,
-            approved_at_utc: sql`SYSUTCDATETIME()`,
-          });
-
-          // One role per user: STAFF becomes TEACHER
-          await tx
-            .update(userRoles)
-            .set({
-              roleCode: "TEACHER",
-              assignedBy: adminId,
-              assignedAtUtc: sql`SYSUTCDATETIME()`,
-            })
-            .where(
-              and(
-                eq(userRoles.user_id, application.user_id),
-                eq(userRoles.roleCode, "STAFF"),
-              ),
-            );
-        }
-      });
+      await TeacherService.reviewApplication(
+        application,
+        status,
+        review_notes,
+        adminId,
+      );
 
       res.status(StatusCodes.OK).json({
         success: true,
