@@ -30,6 +30,7 @@ export const users = mssqlTable(
   },
   (table) => [
     check(
+      // TODO: להוסיף אזרח עובד צהל הservice_type
       "users_service_type_check",
       sql`${table.service_type} IN ('Mandatory', 'Career')`,
     ),

@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
 import { UserService } from "../services/userService";
 import { EmailService } from "../services/emailService";
+import { RoleRequestService } from "../services/roleRequestService";
 
 const TOKEN_COOKIE_NAME = "token";
 const MIN_PASSWORD_LENGTH = 7;
@@ -18,7 +19,31 @@ export class UserController {
   // POST create new user
   static async createUser(req: Request, res: Response): Promise<void> {
     try {
-      const userData = req.body;
+      const userData = req.body ?? {};
+      // Default to STAFF if no type was picked
+      const userType = userData.user_type ?? "STAFF";
+
+      if (!["STAFF", "TEACHER", "COMMANDER"].includes(userType)) {
+        res.status(StatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: "user_type must be STAFF, TEACHER or COMMANDER",
+        });
+        return;
+      }
+
+      // A teacher must pick an existing active group
+      if (userType !== "STAFF") {
+        const groupError = await RoleRequestService.checkGroupForRole(
+          userType,
+          userData.group_id,
+        );
+        if (groupError) {
+          res
+            .status(StatusCodes.BAD_REQUEST)
+            .json({ success: false, message: groupError });
+          return;
+        }
+      }
 
       await UserService.createUser({
         username: userData.username,
@@ -30,7 +55,8 @@ export class UserController {
         position_title: userData.position_title,
         rank: userData.rank,
         service_type: userData.service_type,
-        wants_teacher: userData.wants_teacher === true,
+        user_type: userType,
+        group_id: userType === "TEACHER" ? userData.group_id : null,
       });
 
       res.status(StatusCodes.CREATED).json({

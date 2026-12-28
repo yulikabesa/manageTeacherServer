@@ -1,7 +1,8 @@
 import express from "express";
 import "dotenv/config";
 import userRouter from "./routers/userRoutes.ts";
-import teacherRouter from "./routers/teacherRoutes.ts";
+import roleRequestRouter from "./routers/roleRequestRoutes.ts";
+import groupRouter from "./routers/groupRoutes.ts";
 import cors from "cors";
 import http from "http";
 import cookieParser from 'cookie-parser';
@@ -22,7 +23,8 @@ app.use(cookieParser());
 
 // API Routes
 app.use("/api/user", userRouter);
-app.use("/api/teacher", teacherRouter);
+app.use("/api/role-requests", roleRequestRouter);
+app.use("/api/groups", groupRouter);
 
 const port = process.env.PORT || 3000;
 const server = http.createServer(app);

@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { db } from "../db/db";
 import { users } from "../db/schemas/users";
 import { userRoles } from "../db/schemas/userRoles";
-import { teacherApplications } from "../db/schemas/teacherApplications";
+import { roleRequests } from "../db/schemas/roleRequests";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { eq, like, or } from "drizzle-orm";
@@ -36,12 +36,16 @@ type CreateUserInput = {
   position_title: string;
   rank: string;
   service_type: string;
-  wants_teacher: boolean;
+  // The type the user picked in registration. Everyone starts as STAFF;
+  // TEACHER / COMMANDER also create an role request
+  user_type: "STAFF" | "TEACHER" | "COMMANDER";
+  // Required when user_type is TEACHER
+  group_id: number | null;
 };
 
 export class UserService {
   static async createUser(reqBody: CreateUserInput) {
-    const { password, wants_teacher, ...userFields } = reqBody;
+    const { password, user_type, group_id, ...userFields } = reqBody;
     const passwordHash = await bcrypt.hash(password, 12);
     const now = new Date();
 
@@ -62,8 +66,13 @@ export class UserService {
         .insert(userRoles)
         .values({ user_id: user.user_id, roleCode: "STAFF" });
 
-      if (wants_teacher) {
-        await tx.insert(teacherApplications).values({ user_id: user.user_id });
+      // A teacher's request goes to the commanders of the group they picked
+      if (user_type !== "STAFF") {
+        await tx.insert(roleRequests).values({
+          requester_user_id: user.user_id,
+          requested_role: user_type,
+          requested_group_id: user_type === "TEACHER" ? group_id : null,
+        });
       }
       return user.user_id;
     });
