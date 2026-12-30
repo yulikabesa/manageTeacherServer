@@ -3,6 +3,8 @@ import "dotenv/config";
 import userRouter from "./routers/userRoutes.ts";
 import roleRequestRouter from "./routers/roleRequestRoutes.ts";
 import groupRouter from "./routers/groupRoutes.ts";
+import tagRouter from "./routers/tagRoutes.ts";
+import languageRouter from "./routers/languageRoutes.ts";
 import cors from "cors";
 import http from "http";
 import cookieParser from 'cookie-parser';
@@ -25,6 +27,8 @@ app.use(cookieParser());
 app.use("/api/user", userRouter);
 app.use("/api/role-requests", roleRequestRouter);
 app.use("/api/groups", groupRouter);
+app.use("/api/tags", tagRouter);
+app.use("/api/languages", languageRouter);
 
 const port = process.env.PORT || 3000;
 const server = http.createServer(app);
