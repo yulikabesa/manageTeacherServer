@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
-import { UserService } from "../services/userService";
+import { UserService, type RoleCode } from "../services/userService";
 import { EmailService } from "../services/emailService";
 import { RoleRequestService } from "../services/roleRequestService";
 
@@ -161,6 +161,22 @@ export class UserController {
   static async searchUsers(req: Request, res: Response): Promise<void> {
     try {
       const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
+      // Optional: ?role=TEACHER / COMMANDER / STAFF / SYSTEM_ADMIN
+      const role =
+        typeof req.query.role === "string"
+          ? req.query.role.trim().toUpperCase()
+          : undefined;
+
+      if (
+        role &&
+        !["STAFF", "TEACHER", "COMMANDER", "SYSTEM_ADMIN"].includes(role)
+      ) {
+        res.status(StatusCodes.BAD_REQUEST).json({
+          success: false,
+          message: "role must be STAFF, TEACHER, COMMANDER or SYSTEM_ADMIN",
+        });
+        return;
+      }
 
       // Return empty array or all users (paginated) if no search term is provided
       if (!query) {
@@ -172,7 +188,10 @@ export class UserController {
         return;
       }
 
-      const matchedUsers = await UserService.searchUsers(query);
+      const matchedUsers = await UserService.searchUsers(
+        query,
+        role as RoleCode | undefined,
+      );
 
       res.json({ success: true, users: matchedUsers });
     } catch (error) {

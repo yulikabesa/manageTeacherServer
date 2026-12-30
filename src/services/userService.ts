@@ -6,13 +6,13 @@ import { userRoles } from "../db/schemas/userRoles";
 import { roleRequests } from "../db/schemas/roleRequests";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
-import { eq, like, or } from "drizzle-orm";
+import { and, eq, like, or } from "drizzle-orm";
 
 const TOKEN_EXPIRES_IN = "1d";
 const GET_LIMIT = 20;
 const RESET_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
-type RoleCode = "STAFF" | "TEACHER" | "COMMANDER" | "SYSTEM_ADMIN";
+export type RoleCode = "STAFF" | "TEACHER" | "COMMANDER" | "SYSTEM_ADMIN";
 
 type UpdateUserInput = {
   username?: string;
@@ -104,7 +104,8 @@ export class UserService {
     );
   }
 
-  static async searchUsers(query: string) {
+  // role is optional - when given, only users with that role are returned
+  static async searchUsers(query: string, role?: RoleCode) {
     const searchPattern = `%${query}%`;
 
     return db
@@ -112,12 +113,17 @@ export class UserService {
         id: users.user_id,
         username: users.username,
         email: users.email,
+        role: userRoles.roleCode,
       })
       .from(users)
+      .innerJoin(userRoles, eq(userRoles.user_id, users.user_id))
       .where(
-        or(
-          like(users.username, searchPattern),
-          like(users.email, searchPattern),
+        and(
+          or(
+            like(users.username, searchPattern),
+            like(users.email, searchPattern),
+          ),
+          role ? eq(userRoles.roleCode, role) : undefined,
         ),
       )
       .orderBy(users.username)
